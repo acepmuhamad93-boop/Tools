@@ -1,0 +1,72 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Agen AI Gabungan</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14534a"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#eef3f1;--fg:#10221f;--card:#fff;--ac:#14534a;--on:#fff;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1a18;--fg:#e4efec;--card:#172926;--ac:#5fc2ae;--on:#06201b}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif;display:flex;flex-direction:column;max-width:720px;margin:auto;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+header,form{display:flex;gap:8px;align-items:center;padding:10px 0}h1{font-size:1.1rem;margin:0;flex:1}
+button,select,input,textarea{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--ac);border-radius:10px;padding:8px 10px}
+button.p{background:var(--ac);color:var(--on)}button:disabled{opacity:.5}textarea{flex:1;resize:none}
+#log{flex:1;overflow:auto}.m{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 14px;border-radius:14px;background:var(--card);margin:8px 0}
+.u{background:var(--ac);color:var(--on);margin-left:15%}.m small{display:block;opacity:.65;margin-top:6px}
+dialog{background:var(--bg);color:var(--fg);border:1px solid var(--ac);border-radius:14px;width:min(440px,94vw)}
+dialog input,dialog select{width:100%;margin:4px 0}a{color:var(--ac)}
+</style></head><body>
+<header><h1>Agen AI Gabungan</h1><select id="mode" aria-label="Mode"><option value="auto">Otomatis</option><option value="all">Gabungan</option></select><button id="set">Kunci</button><button id="new">Baru</button></header>
+<main id="log" aria-live="polite"></main>
+<form id="f"><textarea id="t" rows="2" placeholder="Tulis pertanyaan atau tugas" aria-label="Pesan"></textarea><button class="p" id="go">Kirim</button></form>
+<dialog id="d"><h2>Kunci API gratis</h2><p>Isi minimal satu. Kunci disimpan hanya di perangkat ini.</p><div id="keys"></div><button class="p" id="save">Simpan</button></dialog>
+<script>
+const P={
+gemini:{n:"Gemini",u:"https://generativelanguage.googleapis.com/v1beta/openai",k:"https://aistudio.google.com/apikey",pick:/^gemini-[\d.]+-flash$/},
+groq:{n:"Groq",u:"https://api.groq.com/openai/v1",k:"https://console.groq.com/keys",pick:/gpt-oss-120b|llama.*70b/},
+openrouter:{n:"OpenRouter",u:"https://openrouter.ai/api/v1",k:"https://openrouter.ai/keys",pick:/^openrouter\/free$/},
+mistral:{n:"Mistral",u:"https://api.mistral.ai/v1",k:"https://console.mistral.ai/api-keys",pick:/^mistral-small-latest$/}};
+const $=i=>document.getElementById(i);
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let cfg=get("cfg",{}),hist=get("hist",[]);
+const SYS="Kamu asisten yang membantu. Jawab dalam bahasa pengguna, jelas dan jujur. Untuk tugas rumit, buat rencana singkat lalu kerjakan. Katakan jika tidak tahu.";
+function add(text,who,note){const e=document.createElement("div");e.className="m "+(who=="user"?"u":"");e.textContent=text;if(note){const s=document.createElement("small");s.textContent=note;e.append(s)}$("log").append(e);$("log").scrollTop=1e9;return e}
+async function api(id,path,body){
+const r=await fetch(P[id].u+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+cfg[id].key,...(body&&{"Content-Type":"application/json"})},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+if(!r.ok)throw Error(r.status==429?"kuota habis":r.status==401||r.status==403?"kunci ditolak":"galat "+r.status);return r.json()}
+async function models(id){return (await api(id,"/models")).data.map(m=>m.id.replace(/^models\//,""))}
+async function ask(id,msgs){
+let m=cfg[id].model;
+if(!m){const l=(await models(id)).sort().reverse();m=l.find(x=>P[id].pick.test(x));if(!m)throw Error("pilih model di menu Kunci");cfg[id].model=m;put("cfg",cfg)}
+const j=await api(id,"/chat/completions",{model:m,messages:[{role:"system",content:SYS},...msgs]});
+const t=j.choices?.[0]?.message?.content;if(!t)throw Error("jawaban kosong");return t}
+const ready=()=>Object.keys(P).filter(i=>cfg[i]?.key);
+async function first(ids,msgs){const err=[];for(const i of ids){try{return{t:await ask(i,msgs),i,err}}catch(e){err.push(P[i].n+": "+e.message)}}throw Error(err.join("; ")||"belum ada kunci")}
+async function run(q){
+const msgs=[...hist.slice(-10),{role:"user",content:q}],ids=ready();
+if($("mode").value=="auto"||ids.length<2){const r=await first(ids,msgs);return[r.t,"Dijawab "+P[r.i].n+(r.err.length?" (dilewati "+r.err.join("; ")+")":"")]}
+const res=await Promise.allSettled(ids.map(i=>ask(i,msgs)));
+const ok=res.flatMap((r,x)=>r.status=="fulfilled"?[{i:ids[x],t:r.value}]:[]);
+if(!ok.length)throw Error("semua AI gagal");
+if(ok.length==1)return[ok[0].t,"Hanya "+P[ok[0].i].n+" yang menjawab"];
+const merge="Pertanyaan: "+q+"\n\n"+ok.map((o,n)=>"Draf "+(n+1)+":\n"+o.t).join("\n\n")+"\n\nGabungkan menjadi satu jawaban terbaik. Periksa bagian yang saling bertentangan dan sebutkan bila tidak pasti.";
+const r=await first(ok.map(o=>o.i),[...hist.slice(-10),{role:"user",content:merge}]);
+return[r.t,"Gabungan "+ok.map(o=>P[o.i].n).join(", ")+"; dirangkum "+P[r.i].n]}
+$("f").onsubmit=async e=>{e.preventDefault();const q=$("t").value.trim();if(!q||$("go").disabled)return;if(!ready().length)return openSet();
+$("t").value="";add(q,"user");const w=add("Sedang berpikir…");$("go").disabled=$("new").disabled=true;
+try{const[t,n]=await run(q);w.remove();add(t,"ai",n);hist.push({role:"user",content:q},{role:"assistant",content:t});hist=hist.slice(-40);put("hist",hist)}
+catch(x){w.textContent="Gagal: "+x.message+". Periksa internet atau kunci, lalu kirim lagi.";$("t").value=q}
+$("go").disabled=$("new").disabled=false};
+function openSet(){const box=$("keys");box.textContent="";for(const[i,p]of Object.entries(P)){
+const h=document.createElement("p");const a=document.createElement("a");a.href=p.k;a.target="_blank";a.textContent="ambil kunci";h.append(p.n+" — ",a);
+const k=document.createElement("input");k.type="password";k.id="k_"+i;k.value=cfg[i]?.key||"";k.placeholder="Tempel kunci "+p.n;
+const s=document.createElement("select");s.id="m_"+i;s.add(new Option("Model otomatis",""));if(cfg[i]?.model)s.add(new Option(cfg[i].model,cfg[i].model,true,true));
+s.onfocus=async()=>{if(s.dataset.l||!k.value)return;s.dataset.l=1;cfg[i]={...cfg[i],key:k.value.trim()};try{for(const m of await models(i))if(i!="openrouter"||m.endsWith("free"))s.add(new Option(m,m))}catch(x){delete s.dataset.l;h.append(" ("+x.message+")")}};
+box.append(h,k,s)}$("d").showModal()}
+$("set").onclick=openSet;
+$("save").onclick=()=>{for(const i in P)cfg[i]={key:$("k_"+i).value.trim(),model:$("m_"+i).value};put("cfg",cfg);$("d").close()};
+$("new").onclick=()=>{hist=[];put("hist",hist);$("log").textContent="";hello()};
+$("t").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&matchMedia("(pointer:fine)").matches){e.preventDefault();$("f").requestSubmit()}};
+function hello(){add("Halo! Ketuk “Kunci” untuk memasang minimal satu kunci API gratis, lalu mulai bertanya.")}
+hist.length?hist.forEach(m=>add(m.content,m.role)):hello();
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js");
+</script></body></html>
